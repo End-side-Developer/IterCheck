@@ -1,36 +1,62 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# IterCheck
 
-## Getting Started
+An AI-powered fact-checking tool for news articles. Paste an article and it:
 
-First, run the development server:
+1. **Decomposes** the article into atomic, checkable claims (M1)
+2. **Iteratively searches** the live web for evidence on each claim, reformulating the query if evidence is insufficient (M2)
+3. **Verifies** each claim against the evidence with a verdict, confidence score, and reasoning (M3)
+4. **Displays** claim-by-claim results and an overall credibility score on a dashboard (M4)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+No database — check history is stored in your browser's `localStorage`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Setup
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Install dependencies:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+   ```bash
+   npm install
+   ```
 
-## Learn More
+2. Get free API keys (no credit card required):
 
-To learn more about Next.js, take a look at the following resources:
+   - **Groq** (LLM inference): https://console.groq.com/keys
+   - **Tavily** (live web search): https://tavily.com
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+3. Copy `.env.example` to `.env.local` and fill in your keys:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+   ```bash
+   cp .env.example .env.local
+   ```
 
-## Deploy on Vercel
+   ```env
+   GROQ_API_KEY=your_key_here
+   GROQ_API_KEY_2=       # optional, add more keys to rotate across requests
+   GROQ_API_KEY_3=       # and avoid hitting one key's free-tier rate limit
+   TAVILY_API_KEY=your_key_here
+   ```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+   Each pipeline call (decompose, generate query, evaluate evidence, verify) rotates to the
+   next configured `GROQ_API_KEY_*` round-robin, so a demo can spread load across several
+   free-tier keys.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+4. Run the dev server:
+
+   ```bash
+   npm run dev
+   ```
+
+   Open http://localhost:3000.
+
+## How it works
+
+- `lib/pipeline/decompose.ts` — breaks the article into claims (Groq LLM)
+- `lib/pipeline/retrieve.ts` — per claim: generate search query → Tavily search → evaluate
+  sufficiency → reformulate if needed (up to 3 iterations)
+- `lib/pipeline/verify.ts` — compares claim vs. gathered evidence, returns a verdict
+- `lib/pipeline/score.ts` — aggregates claim verdicts into an overall credibility score
+- `app/api/check/route.ts` — orchestrates the pipeline and streams live progress to the UI
+- `app/page.tsx` — the dashboard UI
+
+## Tech stack
+
+Next.js (App Router) · Groq (Llama 3.3 70B) · Tavily Search API · Vercel AI SDK

@@ -3,6 +3,10 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --gauge-track: #e4e4e7;
+  --card-bg: #ffffff;
+  --card-border: #e4e4e7;
+  --muted: #71717a;
 }
 
 @theme inline {
@@ -16,6 +20,10 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+    --gauge-track: #27272a;
+    --card-bg: #18181b;
+    --card-border: #27272a;
+    --muted: #a1a1aa;
   }
 }
 
