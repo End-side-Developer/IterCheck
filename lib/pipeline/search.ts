@@ -1,4 +1,5 @@
 import type { EvidenceSource } from "../types";
+import { createKeyRotator } from "./key-rotation";
 
 interface TavilyResult {
   title: string;
@@ -16,12 +17,18 @@ export class SearchNotConfiguredError extends Error {
   }
 }
 
+const nextTavilyKey = createKeyRotator("TAVILY_API_KEY");
+
 export async function searchWeb(
   query: string,
   numResults = 5,
 ): Promise<EvidenceSource[]> {
-  const apiKey = process.env.TAVILY_API_KEY;
-  if (!apiKey) throw new SearchNotConfiguredError();
+  let apiKey: string;
+  try {
+    apiKey = nextTavilyKey();
+  } catch {
+    throw new SearchNotConfiguredError();
+  }
 
   const res = await fetch("https://api.tavily.com/search", {
     method: "POST",
