@@ -7,7 +7,7 @@ An AI-powered fact-checking tool for news articles. Paste an article and it:
 3. **Verifies** each claim against the evidence with a verdict, confidence score, and reasoning (M3)
 4. **Displays** claim-by-claim results and an overall credibility score on a dashboard (M4)
 
-No database — check history is stored in your browser's `localStorage`.
+Check history is stored in Cloud Firestore (project `itercheck-47485`), scoped per browser by a random device id. Deploy rules/indexes with `firebase deploy --only firestore`. Add the `NEXT_PUBLIC_FIREBASE_*` vars from `.env.example` to `.env.local` and to Vercel.
 
 ## Setup
 

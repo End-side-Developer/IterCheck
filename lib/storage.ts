@@ -1,38 +1,72 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  where,
+} from "firebase/firestore";
+import { getDb } from "./firebase";
 import type { CheckResult } from "./types";
 
-const KEY = "itercheck.history";
+const DEVICE_KEY = "itercheck.deviceId";
+const COLLECTION = "checks";
 const MAX_HISTORY = 25;
 
-export function loadHistory(): CheckResult[] {
+// No auth: each browser gets a random id and only queries its own history.
+function getDeviceId(): string {
+  try {
+    let id = window.localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      window.localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+export async function loadHistory(): Promise<CheckResult[]> {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(KEY);
-    if (!raw) return [];
-    return JSON.parse(raw) as CheckResult[];
-  } catch {
+    const snap = await getDocs(
+      query(
+        collection(getDb(), COLLECTION),
+        where("deviceId", "==", getDeviceId()),
+        orderBy("createdAt", "desc"),
+        limit(MAX_HISTORY),
+      ),
+    );
+    return snap.docs.map((d) => {
+      const data = { ...d.data(), id: d.id } as CheckResult & { deviceId?: string };
+      delete data.deviceId;
+      return data;
+    });
+  } catch (err) {
+    console.error("Failed to load history", err);
     return [];
   }
 }
 
-export function saveToHistory(result: CheckResult): void {
+export async function saveToHistory(result: CheckResult): Promise<void> {
   if (typeof window === "undefined") return;
   try {
-    const existing = loadHistory();
-    const updated = [result, ...existing].slice(0, MAX_HISTORY);
-    window.localStorage.setItem(KEY, JSON.stringify(updated));
-  } catch {
-    // localStorage unavailable or quota exceeded; ignore, history is best-effort
+    const { id, ...data } = result;
+    await setDoc(doc(getDb(), COLLECTION, id), { ...data, deviceId: getDeviceId() });
+  } catch (err) {
+    // History is best-effort; a failed save must not break the result view.
+    console.error("Failed to save history", err);
   }
 }
 
-export function deleteFromHistory(id: string): CheckResult[] {
-  const updated = loadHistory().filter((r) => r.id !== id);
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(KEY, JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
+export async function deleteFromHistory(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(getDb(), COLLECTION, id));
+  } catch (err) {
+    console.error("Failed to delete history item", err);
   }
-  return updated;
 }

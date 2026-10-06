@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { CheckResult, Claim, ProgressEvent } from "@/lib/types";
+import type { CheckResult, Claim, ClaimResult, ProgressEvent } from "@/lib/types";
 import { loadHistory, saveToHistory, deleteFromHistory } from "@/lib/storage";
-import { ScoreGauge } from "@/components/ScoreGauge";
-import { ClaimCard } from "@/components/ClaimCard";
+import { HistoryPanel } from "@/components/HistoryPanel";
+import { ResultView } from "@/components/ResultView";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { VerdictBadge } from "@/components/VerdictBadge";
+import { CheckIcon, HistoryIcon, PlusIcon, SpinnerIcon, XIcon } from "@/components/Icons";
 
 type ClaimStatus = "pending" | "searching" | "done";
 
@@ -17,10 +20,16 @@ export default function Home() {
   const [currentQuery, setCurrentQuery] = useState<Record<string, string>>({});
   const [result, setResult] = useState<CheckResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [claimResults, setClaimResults] = useState<Record<string, ClaimResult>>({});
   const [history, setHistory] = useState<CheckResult[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
-    setHistory(loadHistory());
+    loadHistory().then((h) => {
+      setHistory(h);
+      setHistoryLoading(false);
+    });
   }, []);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -37,6 +46,7 @@ export default function Home() {
     setClaims([]);
     setClaimStatus({});
     setCurrentQuery({});
+    setClaimResults({});
     setStatusMessage("Starting...");
 
     const controller = new AbortController();
@@ -102,11 +112,11 @@ export default function Home() {
         break;
       case "claim_result":
         setClaimStatus((s) => ({ ...s, [event.result.claim.id]: "done" }));
+        setClaimResults((r) => ({ ...r, [event.result.claim.id]: event.result }));
         break;
       case "done":
         setResult(event.result);
-        saveToHistory(event.result);
-        setHistory(loadHistory());
+        saveToHistory(event.result).then(() => loadHistory()).then(setHistory);
         setStatusMessage("Done.");
         break;
       case "error":
@@ -121,155 +131,240 @@ export default function Home() {
     setClaims(item.claims.map((c) => c.claim));
     setClaimStatus(Object.fromEntries(item.claims.map((c) => [c.claim.id, "done" as ClaimStatus])));
     setError(null);
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function removeHistoryItem(id: string) {
-    setHistory(deleteFromHistory(id));
+    setHistory((h) => h.filter((r) => r.id !== id));
+    void deleteFromHistory(id);
   }
 
+  function cancelCheck() {
+    abortRef.current?.abort();
+  }
+
+  function newCheck() {
+    setResult(null);
+    setClaims([]);
+    setClaimStatus({});
+    setClaimResults({});
+    setArticleText("");
+    setError(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  const doneCount = claims.filter((c) => claimStatus[c.id] === "done").length;
+  const showProgress = (running || claims.length > 0) && !result;
+  const showEmpty = !running && !result && claims.length === 0;
+
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-8 px-6 py-10">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight">IterCheck</h1>
-        <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>
-          Paste a news article. It gets broken into claims, checked against live web
-          evidence, and scored for credibility.
-        </p>
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur">
+        <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-accent-fg">
+              <CheckIcon className="h-4 w-4" strokeWidth={3} />
+            </span>
+            <span className="text-base font-bold tracking-tight">IterCheck</span>
+            <span className="hidden text-sm text-subtle sm:inline">Iterative fact-checking</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            {(result || claims.length > 0) && !running && (
+              <button
+                onClick={newCheck}
+                className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium hover:border-subtle"
+              >
+                <PlusIcon /> New check
+              </button>
+            )}
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium hover:border-subtle lg:hidden"
+            >
+              <HistoryIcon /> History
+              {history.length > 0 && <span className="text-subtle tabular-nums">{history.length}</span>}
+            </button>
+          </div>
+        </div>
       </header>
 
-      <section className="flex flex-col gap-3">
-        <textarea
-          value={articleText}
-          onChange={(e) => setArticleText(e.target.value)}
-          placeholder="Paste the news article text here..."
-          rows={8}
-          disabled={running}
-          className="w-full resize-y rounded-lg border p-3 text-sm outline-none focus:ring-2 focus:ring-blue-500"
-          style={{ borderColor: "var(--card-border)", background: "var(--card-bg)" }}
-        />
-        <div className="flex items-center gap-3">
-          <button
-            onClick={runCheck}
-            disabled={running}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
-          >
-            {running ? "Checking..." : "Check Article"}
-          </button>
-          {running && (
-            <span className="text-sm" style={{ color: "var(--muted)" }}>
-              {statusMessage}
-            </span>
+      <div className="mx-auto grid w-full max-w-7xl flex-1 gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <main className="flex min-w-0 flex-col gap-8">
+          {showEmpty && (
+            <div className="animate-fade-up">
+              <h1 className="text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                Know what&rsquo;s true before you share it.
+              </h1>
+              <p className="mt-3 max-w-2xl text-base leading-relaxed text-subtle">
+                Paste a news article. IterCheck splits it into individual claims, searches the live web for evidence
+                &mdash; refining its queries until it finds enough &mdash; and scores each claim.
+              </p>
+              <ol className="mt-6 grid gap-3 sm:grid-cols-3">
+                {[
+                  ["Extract", "Breaks the article into checkable claims."],
+                  ["Search", "Iteratively queries the web for evidence."],
+                  ["Verdict", "Rates each claim and the article overall."],
+                ].map(([t, d], i) => (
+                  <li key={t} className="rounded-xl border border-line bg-surface p-4">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent-soft text-xs font-bold text-accent">
+                      {i + 1}
+                    </span>
+                    <p className="mt-3 text-sm font-semibold">{t}</p>
+                    <p className="mt-1 text-sm text-subtle">{d}</p>
+                  </li>
+                ))}
+              </ol>
+            </div>
           )}
-        </div>
-        {error && (
-          <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-        )}
-      </section>
 
-      {(running || claims.length > 0) && !result && (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-            Progress
-          </h2>
-          <div className="flex flex-col gap-2">
-            {claims.map((claim) => (
-              <div
-                key={claim.id}
-                className="flex items-center gap-3 rounded-lg border p-3 text-sm"
-                style={{ borderColor: "var(--card-border)", background: "var(--card-bg)" }}
-              >
-                <StatusDot status={claimStatus[claim.id] ?? "pending"} />
-                <div className="flex-1">
-                  <p>{claim.text}</p>
-                  {claimStatus[claim.id] === "searching" && currentQuery[claim.id] && (
-                    <p className="mt-0.5 text-xs italic" style={{ color: "var(--muted)" }}>
-                      searching: &ldquo;{currentQuery[claim.id]}&rdquo;
-                    </p>
+          {!result && (
+            <section className="rounded-2xl border border-line bg-surface p-4 shadow-sm focus-within:border-accent sm:p-5">
+              <label htmlFor="article" className="sr-only">
+                Article text
+              </label>
+              <textarea
+                id="article"
+                value={articleText}
+                onChange={(e) => setArticleText(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !running) runCheck();
+                }}
+                placeholder="Paste the news article text here…"
+                rows={running ? 4 : 9}
+                disabled={running}
+                className="w-full resize-y bg-transparent text-sm leading-relaxed outline-none placeholder:text-subtle disabled:opacity-60"
+              />
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+                <span className="text-xs text-subtle tabular-nums">
+                  {articleText.trim().length.toLocaleString()} characters
+                  {articleText.trim().length < 40 && " · minimum 40"}
+                </span>
+                <div className="flex items-center gap-2">
+                  {articleText && !running && (
+                    <button onClick={() => setArticleText("")} className="px-3 py-2 text-sm text-subtle hover:text-ink">
+                      Clear
+                    </button>
+                  )}
+                  {running ? (
+                    <button
+                      onClick={cancelCheck}
+                      className="rounded-lg border border-line px-4 py-2 text-sm font-semibold hover:border-subtle"
+                    >
+                      Cancel
+                    </button>
+                  ) : (
+                    <button
+                      onClick={runCheck}
+                      className="rounded-lg bg-accent px-5 py-2 text-sm font-semibold text-accent-fg transition-opacity hover:opacity-90"
+                    >
+                      Check article
+                    </button>
                   )}
                 </div>
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+            </section>
+          )}
 
-      {result && (
-        <section className="flex flex-col gap-6">
-          <div
-            className="flex flex-col items-center gap-4 rounded-xl border p-6 sm:flex-row sm:justify-between"
-            style={{ borderColor: "var(--card-border)", background: "var(--card-bg)" }}
-          >
-            <div>
-              <h2 className="text-lg font-semibold">Overall Credibility</h2>
-              <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>
-                Based on {result.claims.length} claim{result.claims.length !== 1 ? "s" : ""} checked
-                against live evidence.
-              </p>
+          {error && (
+            <div role="alert" className="flex items-start gap-3 rounded-xl border border-ink bg-surface p-4 text-sm">
+              <XIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>{error}</p>
             </div>
-            <ScoreGauge score={result.overallScore} label={result.overallLabel} />
-          </div>
+          )}
 
-          <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-              Claim-by-claim results
-            </h2>
-            {result.claims.map((c, i) => (
-              <ClaimCard key={c.claim.id} index={i + 1} result={c} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {history.length > 0 && (
-        <section className="flex flex-col gap-3 border-t pt-6" style={{ borderColor: "var(--card-border)" }}>
-          <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-            History
-          </h2>
-          <div className="flex flex-col gap-2">
-            {history.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"
-                style={{ borderColor: "var(--card-border)", background: "var(--card-bg)" }}
-              >
-                <button
-                  onClick={() => loadFromHistory(item)}
-                  className="flex-1 text-left"
-                >
-                  <p className="line-clamp-1">{item.articleExcerpt}</p>
-                  <p className="mt-0.5 text-xs" style={{ color: "var(--muted)" }}>
-                    {new Date(item.createdAt).toLocaleString()} &middot; {item.overallScore}% &middot;{" "}
-                    {item.overallLabel}
-                  </p>
-                </button>
-                <button
-                  onClick={() => removeHistoryItem(item.id)}
-                  className="shrink-0 text-xs text-red-600 hover:underline dark:text-red-400"
-                >
-                  Delete
-                </button>
+          {showProgress && (
+            <section className="animate-fade-up flex flex-col gap-3" aria-live="polite">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  {running && <SpinnerIcon className="text-accent" />}
+                  {statusMessage || "Working…"}
+                </h2>
+                {claims.length > 0 && (
+                  <span className="text-xs text-subtle tabular-nums">
+                    {doneCount}/{claims.length} verified
+                  </span>
+                )}
               </div>
-            ))}
+              {claims.length > 0 && (
+                <div className="h-1.5 overflow-hidden rounded-full bg-line">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all duration-500"
+                    style={{ width: `${(doneCount / claims.length) * 100}%` }}
+                  />
+                </div>
+              )}
+              <ul className="flex flex-col gap-2">
+                {claims.map((claim) => {
+                  const status = claimStatus[claim.id] ?? "pending";
+                  const done = claimResults[claim.id];
+                  return (
+                    <li key={claim.id} className="flex items-start gap-3 rounded-xl border border-line bg-surface p-4 text-sm">
+                      <StatusIcon status={status} />
+                      <div className="min-w-0 flex-1">
+                        <p className={status === "pending" ? "text-subtle" : "font-medium"}>{claim.text}</p>
+                        {status === "searching" && currentQuery[claim.id] && (
+                          <p className="mt-1 truncate text-xs text-subtle">Searching: &ldquo;{currentQuery[claim.id]}&rdquo;</p>
+                        )}
+                      </div>
+                      {done && <VerdictBadge verdict={done.verdict} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {result && <ResultView result={result} />}
+        </main>
+
+        <aside className="hidden lg:block">
+          <div className="sticky top-[4.5rem] h-[calc(100vh-5.5rem)]">
+            <HistoryPanel
+              items={history}
+              loading={historyLoading}
+              activeId={result?.id}
+              onSelect={loadFromHistory}
+              onDelete={removeHistoryItem}
+            />
           </div>
-        </section>
+        </aside>
+      </div>
+
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="History">
+          <button
+            aria-label="Close history"
+            onClick={() => setDrawerOpen(false)}
+            className="absolute inset-0 bg-ink/40"
+          />
+          <div className="animate-fade-up absolute inset-y-0 right-0 w-full max-w-sm p-2">
+            <HistoryPanel
+              items={history}
+              loading={historyLoading}
+              activeId={result?.id}
+              onSelect={loadFromHistory}
+              onDelete={removeHistoryItem}
+              onClose={() => setDrawerOpen(false)}
+            />
+          </div>
+        </div>
       )}
     </div>
   );
 }
 
-function StatusDot({ status }: { status: ClaimStatus }) {
+function StatusIcon({ status }: { status: ClaimStatus }) {
   if (status === "done") {
-    return <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-green-500" />;
-  }
-  if (status === "searching") {
     return (
-      <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-blue-500" />
+      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg">
+        <CheckIcon className="h-3 w-3" strokeWidth={3} />
+      </span>
     );
   }
-  return (
-    <span
-      className="h-2.5 w-2.5 shrink-0 rounded-full"
-      style={{ background: "var(--gauge-track)" }}
-    />
-  );
+  if (status === "searching") {
+    return <SpinnerIcon className="mt-0.5 h-5 w-5 shrink-0 text-accent" />;
+  }
+  return <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full border-2 border-line" />;
 }
