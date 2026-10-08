@@ -2,6 +2,7 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import { groqClient, FAST_MODEL } from "./groq";
 import { searchWeb } from "./search";
+import type { Logger } from "../logger";
 import type { Claim, EvidenceSource } from "../types";
 
 const MAX_ITERATIONS = 3;
@@ -25,6 +26,7 @@ export interface RetrievalResult {
 export async function retrieveEvidence(
   claim: Claim,
   onQuery?: (query: string, iteration: number) => void,
+  log?: Logger,
 ): Promise<RetrievalResult> {
   const queriesTried: string[] = [];
   let evidence: EvidenceSource[] = [];
@@ -34,12 +36,15 @@ export async function retrieveEvidence(
     const query = await generateQuery(claim, queriesTried, lastQuery);
     queriesTried.push(query);
     lastQuery = query;
+    log?.step(`${claim.id} iteration ${iteration}/${MAX_ITERATIONS}: query "${query}"`);
     onQuery?.(query, iteration);
 
     let results: EvidenceSource[];
     try {
       results = await searchWeb(query);
+      log?.info(`Tavily returned ${results.length} results`);
     } catch (err) {
+      log?.error(`Search failed: ${err instanceof Error ? err.message : String(err)}`);
       if (iteration === 1) throw err;
       break;
     }
@@ -49,6 +54,9 @@ export async function retrieveEvidence(
     if (evidence.length === 0) continue;
 
     const sufficient = await evaluateEvidence(claim, evidence);
+    log?.info(
+      `${evidence.length} unique sources, evidence ${sufficient ? "sufficient" : "insufficient"}`,
+    );
     if (sufficient) break;
   }
 
