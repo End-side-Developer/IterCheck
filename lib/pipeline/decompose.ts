@@ -1,6 +1,7 @@
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import { groqClient, FAST_MODEL } from "./groq";
+import { groqClient, FAST_MODEL, withLLMRetry } from "./groq";
+import type { Logger } from "../logger";
 import type { Claim } from "../types";
 
 const claimsSchema = z.object({
@@ -11,11 +12,15 @@ const claimsSchema = z.object({
     ),
 });
 
-export async function decomposeClaims(articleText: string): Promise<Claim[]> {
-  const { output } = await generateText({
-    model: groqClient()(FAST_MODEL),
-    output: Output.object({ schema: claimsSchema }),
-    prompt: `You are a fact-checking assistant. Break the following news article into a list of atomic, independently verifiable factual claims.
+export async function decomposeClaims(articleText: string, log?: Logger): Promise<Claim[]> {
+  const { output } = await withLLMRetry(
+    "Claim decomposition",
+    () =>
+      generateText({
+        maxRetries: 0,
+        model: groqClient()(FAST_MODEL),
+        output: Output.object({ schema: claimsSchema }),
+        prompt: `You are a fact-checking assistant. Break the following news article into a list of atomic, independently verifiable factual claims.
 
 Rules:
 - Each claim must be a single, self-contained statement of fact (no compound claims joined by "and").
@@ -28,7 +33,9 @@ Article:
 """
 ${articleText}
 """`,
-  });
+      }),
+    log,
+  );
 
   return output.claims.map((text, i) => ({ id: `c${i + 1}`, text }));
 }

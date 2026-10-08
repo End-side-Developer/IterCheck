@@ -3,7 +3,8 @@ import { retrieveEvidence } from "@/lib/pipeline/retrieve";
 import { verifyClaim } from "@/lib/pipeline/verify";
 import { computeOverallScore } from "@/lib/pipeline/score";
 import { createLogger, ms, truncate } from "@/lib/logger";
-import type { CheckResult, ProgressEvent } from "@/lib/types";
+import { classifyError, PipelineError } from "@/lib/errors";
+import type { CheckResult, ClaimResult, ProgressEvent } from "@/lib/types";
 
 export const maxDuration = 300;
 
@@ -12,9 +13,19 @@ function sseLine(event: ProgressEvent): string {
 }
 
 export async function POST(req: Request) {
-  const { articleText } = (await req.json()) as { articleText?: string };
   const log = createLogger(crypto.randomUUID().slice(0, 6), "route");
   const startedAt = Date.now();
+
+  let articleText: string | undefined;
+  try {
+    ({ articleText } = (await req.json()) as { articleText?: string });
+  } catch {
+    log.warn("Rejected: request body was not valid JSON");
+    return new Response(JSON.stringify({ error: "Invalid request. Please try again." }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    });
+  }
   log.step(`Request received from frontend (${articleText?.length ?? 0} chars)`);
 
   if (!articleText || articleText.trim().length < 40) {
@@ -38,7 +49,15 @@ export async function POST(req: Request) {
         log.step("Step 1/3: decomposing article into claims");
         send({ type: "status", message: "Decomposing article into claims..." });
         const t0 = Date.now();
-        const claims = await decomposeClaims(articleText);
+        const claims = await decomposeClaims(articleText, log.scope("decompose"));
+        if (claims.length === 0) {
+          log.warn(`No checkable claims found (${ms(t0)}) — likely opinion or non-factual text`);
+          throw new PipelineError(
+            "Decomposition returned 0 claims",
+            "No verifiable factual claims were found. The text looks like opinion or a non-factual statement. Try an article with specific, checkable facts (names, dates, numbers, events).",
+            { retryable: false, fatal: true },
+          );
+        }
         log.ok(`Decomposed into ${claims.length} claims (${ms(t0)})`);
         claims.forEach((c) => log.info(`${c.id}: ${truncate(c.text, 100)}`));
         send({ type: "claims_decomposed", claims });
@@ -49,15 +68,31 @@ export async function POST(req: Request) {
           log.step(`Step 2/3: retrieving evidence for ${claim.id}`);
           send({ type: "claim_start", claimId: claim.id });
 
-          const { evidence, queriesTried } = await retrieveEvidence(
-            claim,
-            (query, iteration) =>
-              send({ type: "claim_query", claimId: claim.id, query, iteration }),
-            log.scope(`retrieve`),
-          );
+          let result: ClaimResult;
+          try {
+            const { evidence, queriesTried } = await retrieveEvidence(
+              claim,
+              (query, iteration) =>
+                send({ type: "claim_query", claimId: claim.id, query, iteration }),
+              log.scope("retrieve"),
+            );
 
-          log.step(`Step 3/3: verifying ${claim.id} against ${evidence.length} sources`);
-          const result = await verifyClaim(claim, evidence, queriesTried);
+            log.step(`Step 3/3: verifying ${claim.id} against ${evidence.length} sources`);
+            result = await verifyClaim(claim, evidence, queriesTried, log.scope("verify"));
+          } catch (err) {
+            const failure = err instanceof PipelineError ? err : classifyError(err, "llm");
+            // Config/credential problems affect every claim, so stop the run.
+            if (failure.fatal) throw failure;
+            log.warn(`${claim.id} could not be checked: ${failure.message}`);
+            result = {
+              claim,
+              verdict: "Need More Info",
+              confidence: 0,
+              reasoning: `This claim could not be checked: ${failure.userMessage}`,
+              sources: [],
+              searchQueries: [],
+            };
+          }
           log.ok(
             `${claim.id} → ${result.verdict} (${result.confidence}%) in ${ms(claimStart)}`,
           );
@@ -80,13 +115,9 @@ export async function POST(req: Request) {
 
         send({ type: "done", result });
       } catch (err) {
-        log.error(
-          `Pipeline failed after ${ms(startedAt)}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        send({
-          type: "error",
-          message: err instanceof Error ? err.message : "Unknown error occurred.",
-        });
+        const failure = classifyError(err, "llm");
+        log.error(`Pipeline failed after ${ms(startedAt)}: ${failure.message}`);
+        send({ type: "error", message: failure.userMessage });
       } finally {
         controller.close();
       }

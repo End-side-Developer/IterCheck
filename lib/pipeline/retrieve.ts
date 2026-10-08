@@ -1,6 +1,6 @@
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import { groqClient, FAST_MODEL } from "./groq";
+import { groqClient, FAST_MODEL, withLLMRetry } from "./groq";
 import { searchWeb } from "./search";
 import type { Logger } from "../logger";
 import type { Claim, EvidenceSource } from "../types";
@@ -33,7 +33,7 @@ export async function retrieveEvidence(
   let lastQuery = "";
 
   for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
-    const query = await generateQuery(claim, queriesTried, lastQuery);
+    const query = await generateQuery(claim, queriesTried, lastQuery, log);
     queriesTried.push(query);
     lastQuery = query;
     log?.step(`${claim.id} iteration ${iteration}/${MAX_ITERATIONS}: query "${query}"`);
@@ -41,7 +41,7 @@ export async function retrieveEvidence(
 
     let results: EvidenceSource[];
     try {
-      results = await searchWeb(query);
+      results = await searchWeb(query, 5, log);
       log?.info(`Tavily returned ${results.length} results`);
     } catch (err) {
       log?.error(`Search failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -53,7 +53,7 @@ export async function retrieveEvidence(
 
     if (evidence.length === 0) continue;
 
-    const sufficient = await evaluateEvidence(claim, evidence);
+    const sufficient = await evaluateEvidence(claim, evidence, log);
     log?.info(
       `${evidence.length} unique sources, evidence ${sufficient ? "sufficient" : "insufficient"}`,
     );
@@ -67,20 +67,27 @@ async function generateQuery(
   claim: Claim,
   previousQueries: string[],
   lastQuery: string,
+  log?: Logger,
 ): Promise<string> {
   const context = previousQueries.length
     ? `\n\nPreviously tried queries (avoid repeating, broaden or refine instead):\n${previousQueries.map((q) => `- ${q}`).join("\n")}\nThe last query "${lastQuery}" did not return sufficient evidence — generate a better, more specific or differently-angled query.`
     : "";
 
-  const { output } = await generateText({
-    model: groqClient()(FAST_MODEL),
-    output: Output.object({ schema: queryGenSchema }),
-    prompt: `Generate an effective web search query to find evidence that confirms or refutes this factual claim.
+  const { output } = await withLLMRetry(
+    "Search query generation",
+    () =>
+      generateText({
+        maxRetries: 0,
+        model: groqClient()(FAST_MODEL),
+        output: Output.object({ schema: queryGenSchema }),
+        prompt: `Generate an effective web search query to find evidence that confirms or refutes this factual claim.
 
 Claim: "${claim.text}"${context}
 
 Return only the search query text, optimized for a web search engine (include key entities, dates, names).`,
-  });
+      }),
+    log,
+  );
 
   return output.query;
 }
@@ -88,17 +95,24 @@ Return only the search query text, optimized for a web search engine (include ke
 async function evaluateEvidence(
   claim: Claim,
   evidence: EvidenceSource[],
+  log?: Logger,
 ): Promise<boolean> {
-  const { output } = await generateText({
-    model: groqClient()(FAST_MODEL),
-    output: Output.object({ schema: evaluationSchema }),
-    prompt: `Claim: "${claim.text}"
+  const { output } = await withLLMRetry(
+    "Evidence evaluation",
+    () =>
+      generateText({
+        maxRetries: 0,
+        model: groqClient()(FAST_MODEL),
+        output: Output.object({ schema: evaluationSchema }),
+        prompt: `Claim: "${claim.text}"
 
 Evidence gathered so far:
 ${evidence.map((e, i) => `[${i + 1}] ${e.title} (${e.url})${e.publishedDate ? ` - ${e.publishedDate}` : ""}\n${e.snippet}`).join("\n\n")}
 
 Is this evidence sufficient (relevant, recent enough, and complete enough) to confidently determine whether the claim is Supported, Refuted, or still needs more info? Judge strictly — vague or tangential evidence is not sufficient.`,
-  });
+      }),
+    log,
+  );
 
   return output.sufficient;
 }

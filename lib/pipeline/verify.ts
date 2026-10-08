@@ -1,6 +1,7 @@
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import { groqClient, FAST_MODEL } from "./groq";
+import { groqClient, FAST_MODEL, withLLMRetry } from "./groq";
+import type { Logger } from "../logger";
 import type { Claim, ClaimResult, EvidenceSource, Verdict } from "../types";
 
 const verdictSchema = z.object({
@@ -19,6 +20,7 @@ export async function verifyClaim(
   claim: Claim,
   evidence: EvidenceSource[],
   searchQueries: string[],
+  log?: Logger,
 ): Promise<ClaimResult> {
   if (evidence.length === 0) {
     return {
@@ -31,10 +33,14 @@ export async function verifyClaim(
     };
   }
 
-  const { output } = await generateText({
-    model: groqClient()(FAST_MODEL),
-    output: Output.object({ schema: verdictSchema }),
-    prompt: `You are a fact-checking verification model. Compare the claim against the evidence and decide a verdict.
+  const { output } = await withLLMRetry(
+    "Claim verification",
+    () =>
+      generateText({
+        maxRetries: 0,
+        model: groqClient()(FAST_MODEL),
+        output: Output.object({ schema: verdictSchema }),
+        prompt: `You are a fact-checking verification model. Compare the claim against the evidence and decide a verdict.
 
 Claim: "${claim.text}"
 
@@ -47,7 +53,9 @@ Verdict options:
 - "Need More Info": the evidence is inconclusive, mixed, or insufficient.
 
 Give a calibrated confidence score (0-100) and cite which evidence numbers back your reasoning.`,
-  });
+      }),
+    log,
+  );
 
   const verdict = output.verdict as Verdict;
 
