@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { CheckResult } from "@/lib/types";
-import { dateGroup, relativeTime, scoreBand, titleOf, verdictCounts, type ScoreBand } from "@/lib/format";
+import { dateGroup, domainOf, relativeTime, scoreBand, titleOf, verdictCounts, type ScoreBand } from "@/lib/format";
 import { HistoryIcon, SearchIcon, TrashIcon, XIcon } from "./Icons";
 
 const FILTERS: { key: "all" | ScoreBand; label: string }[] = [
@@ -137,6 +137,7 @@ export function HistoryPanel({ items, loading, activeId, onSelect, onDelete, onC
                           <span className="line-clamp-2 text-sm leading-snug font-medium">{titleOf(item)}</span>
                           <span className="mt-1 block text-xs text-subtle">
                             {item.overallLabel} · {relativeTime(item.createdAt)}
+                            {item.articleUrl && ` · ${domainOf(item.articleUrl)}`}
                           </span>
                           <span className="mt-0.5 block text-xs text-subtle tabular-nums">
                             {item.claims.length} claims · {counts.Supported} supported · {counts.Refuted} refuted

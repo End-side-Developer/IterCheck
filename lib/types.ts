@@ -26,6 +26,8 @@ export interface CheckResult {
   createdAt: string;
   articleExcerpt: string;
   articleText: string;
+  articleTitle?: string;
+  articleUrl?: string;
   overallScore: number; // 0-100
   overallLabel: string;
   claims: ClaimResult[];

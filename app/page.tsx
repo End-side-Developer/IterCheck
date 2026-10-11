@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CheckResult, Claim, ClaimResult, ProgressEvent } from "@/lib/types";
 import { loadHistory, saveToHistory, deleteFromHistory } from "@/lib/storage";
+import { extractUrlFromInput } from "@/lib/format";
 import { HistoryPanel } from "@/components/HistoryPanel";
 import { ResultView } from "@/components/ResultView";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -35,8 +36,13 @@ export default function Home() {
   const abortRef = useRef<AbortController | null>(null);
 
   async function runCheck() {
-    if (articleText.trim().length < 40) {
-      setError("Please paste a longer article (at least 40 characters).");
+    const isLink = Boolean(extractUrlFromInput(articleText));
+    if (!isLink && articleText.trim().length < 40) {
+      setError("Please paste a longer article (at least 40 characters) or enter an article link.");
+      return;
+    }
+    if (isLink && articleText.trim().length < 10) {
+      setError("Please enter a valid article link.");
       return;
     }
 
@@ -127,7 +133,7 @@ export default function Home() {
 
   function loadFromHistory(item: CheckResult) {
     setResult(item);
-    setArticleText(item.articleText);
+    setArticleText(item.articleUrl || item.articleText);
     setClaims(item.claims.map((c) => c.claim));
     setClaimStatus(Object.fromEntries(item.claims.map((c) => [c.claim.id, "done" as ClaimStatus])));
     setError(null);
@@ -198,7 +204,7 @@ export default function Home() {
                 Know what&rsquo;s true before you share it.
               </h1>
               <p className="mt-3 max-w-2xl text-base leading-relaxed text-subtle">
-                Paste a news article. IterCheck splits it into individual claims, searches the live web for evidence
+                Paste a news article or enter an article link. IterCheck splits it into individual claims, searches the live web for evidence
                 &mdash; refining its queries until it finds enough &mdash; and scores each claim.
               </p>
               <ol className="mt-6 grid gap-3 sm:grid-cols-3">
@@ -231,15 +237,23 @@ export default function Home() {
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !running) runCheck();
                 }}
-                placeholder="Paste the news article text here…"
+                placeholder="Paste the news article text or enter an article link here…"
                 rows={running ? 4 : 9}
                 disabled={running}
                 className="w-full resize-y bg-transparent text-sm leading-relaxed outline-none placeholder:text-subtle disabled:opacity-60"
               />
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
                 <span className="text-xs text-subtle tabular-nums">
-                  {articleText.trim().length.toLocaleString()} characters
-                  {articleText.trim().length < 40 && " · minimum 40"}
+                  {extractUrlFromInput(articleText) ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-accent">
+                      🔗 Article link detected
+                    </span>
+                  ) : (
+                    <>
+                      {articleText.trim().length.toLocaleString()} characters
+                      {articleText.trim().length < 40 && " · minimum 40 (or paste a link)"}
+                    </>
+                  )}
                 </span>
                 <div className="flex items-center gap-2">
                   {articleText && !running && (
@@ -259,7 +273,7 @@ export default function Home() {
                       onClick={runCheck}
                       className="rounded-lg bg-accent px-5 py-2 text-sm font-semibold text-accent-fg transition-opacity hover:opacity-90"
                     >
-                      Check article
+                      {extractUrlFromInput(articleText) ? "Check link" : "Check article"}
                     </button>
                   )}
                 </div>

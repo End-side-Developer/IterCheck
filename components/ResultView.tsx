@@ -1,7 +1,8 @@
 import type { CheckResult } from "@/lib/types";
-import { verdictCounts } from "@/lib/format";
+import { domainOf, verdictCounts } from "@/lib/format";
 import { ClaimCard } from "./ClaimCard";
 import { ScoreGauge } from "./ScoreGauge";
+import { ExternalIcon } from "./Icons";
 
 const SEGMENTS = [
   { key: "Supported", label: "Supported", bar: "bg-accent", dot: "bg-accent" },
@@ -19,10 +20,32 @@ export function ResultView({ result }: { result: CheckResult }) {
         <div>
           <p className="text-xs font-semibold tracking-wide text-subtle uppercase">Overall credibility</p>
           <h2 className="mt-1 text-2xl font-bold tracking-tight">{result.overallLabel}</h2>
-          <p className="mt-1 text-sm text-subtle">
-            {result.claims.length} claim{result.claims.length !== 1 ? "s" : ""} checked against live web evidence
-            · {new Date(result.createdAt).toLocaleString()}
-          </p>
+          {result.articleTitle && (
+            <p className="mt-2 text-base font-semibold leading-snug text-ink line-clamp-2">
+              {result.articleTitle}
+            </p>
+          )}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-sm text-subtle">
+            <span>
+              {result.claims.length} claim{result.claims.length !== 1 ? "s" : ""} checked against live web evidence
+            </span>
+            <span>·</span>
+            <span>{new Date(result.createdAt).toLocaleString()}</span>
+            {result.articleUrl && (
+              <>
+                <span>·</span>
+                <a
+                  href={result.articleUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                >
+                  <ExternalIcon className="h-3 w-3" />
+                  {domainOf(result.articleUrl)}
+                </a>
+              </>
+            )}
+          </div>
 
           <div className="mt-5 flex h-2 overflow-hidden rounded-full bg-line" role="img" aria-label="Verdict breakdown">
             {SEGMENTS.map((s) => (

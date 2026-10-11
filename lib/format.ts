@@ -45,6 +45,60 @@ export function domainOf(url: string): string {
 }
 
 export function titleOf(item: CheckResult): string {
-  const text = (item.articleExcerpt || item.articleText).replace(/\s+/g, " ").trim();
+  const text = (item.articleTitle || item.articleExcerpt || item.articleText).replace(/\s+/g, " ").trim();
   return text.length > 110 ? `${text.slice(0, 110)}…` : text;
 }
+
+/**
+ * Detects whether the input string is or contains a web URL.
+ * Returns the normalized URL if found, or null otherwise.
+ */
+export function extractUrlFromInput(input: string): string | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+
+  // If input starts with http://, https://, or www.
+  if (/^(https?:\/\/|www\.)/i.test(trimmed)) {
+    const candidate = trimmed.startsWith("www.") ? `https://${trimmed}` : trimmed;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        if (parsed.hostname.includes(".")) return parsed.href;
+      }
+    } catch {
+      // Fall through to regex
+    }
+  }
+
+  // If the input is a single token that looks like a domain / path (e.g. bbc.com/news/123)
+  if (!/\s/.test(trimmed) && /^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(\/.*)?$/.test(trimmed)) {
+    try {
+      const parsed = new URL(`https://${trimmed}`);
+      if (parsed.hostname.includes(".")) return parsed.href;
+    } catch {
+      // Fall through
+    }
+  }
+
+  // If input is short (< 500 chars) and contains a URL anywhere in the text
+  if (trimmed.length < 500) {
+    const match = trimmed.match(/https?:\/\/[^\s<>"'`]+/i);
+    if (match) {
+      try {
+        const parsed = new URL(match[0]);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          if (parsed.hostname.includes(".")) return parsed.href;
+        }
+      } catch {
+        // Fall through
+      }
+    }
+  }
+
+  return null;
+}
+
+export function isUrl(input: string): boolean {
+  return extractUrlFromInput(input) !== null;
+}
+

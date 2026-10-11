@@ -2,6 +2,8 @@ import { decomposeClaims } from "@/lib/pipeline/decompose";
 import { retrieveEvidence } from "@/lib/pipeline/retrieve";
 import { verifyClaim } from "@/lib/pipeline/verify";
 import { computeOverallScore } from "@/lib/pipeline/score";
+import { extractArticleFromUrl, extractUrlFromInput } from "@/lib/pipeline/extract-url";
+import { domainOf } from "@/lib/format";
 import { createLogger, ms, truncate } from "@/lib/logger";
 import { classifyError, PipelineError } from "@/lib/errors";
 import type { CheckResult, ClaimResult, ProgressEvent } from "@/lib/types";
@@ -26,12 +28,20 @@ export async function POST(req: Request) {
       headers: { "content-type": "application/json" },
     });
   }
-  log.step(`Request received from frontend (${articleText?.length ?? 0} chars)`);
 
-  if (!articleText || articleText.trim().length < 40) {
+  const rawInput = articleText?.trim() ?? "";
+  const detectedUrl = extractUrlFromInput(rawInput);
+
+  log.step(
+    `Request received from frontend (${rawInput.length} chars${detectedUrl ? `, detected URL: ${detectedUrl}` : ""})`,
+  );
+
+  if (!detectedUrl && rawInput.length < 40) {
     log.warn("Rejected: article too short");
     return new Response(
-      JSON.stringify({ error: "Please provide a longer article (at least 40 characters)." }),
+      JSON.stringify({
+        error: "Please provide a longer article (at least 40 characters) or enter an article link.",
+      }),
       { status: 400, headers: { "content-type": "application/json" } },
     );
   }
@@ -45,16 +55,41 @@ export async function POST(req: Request) {
         controller.enqueue(encoder.encode(sseLine(event)));
       };
 
+      let finalArticleText = rawInput;
+      let articleTitle: string | undefined;
+      let articleUrl: string | undefined;
+
       try {
+        if (detectedUrl) {
+          log.step(`Verifying link and extracting article from ${detectedUrl}`);
+          send({
+            type: "status",
+            message: `Verifying link and retrieving article from ${domainOf(detectedUrl)}...`,
+          });
+          const extracted = await extractArticleFromUrl(detectedUrl, log.scope("extract-url"));
+          articleTitle = extracted.title;
+          articleUrl = extracted.url;
+          finalArticleText = extracted.title
+            ? `${extracted.title}\n\n${extracted.text}`
+            : extracted.text;
+          log.ok(`Retrieved article "${extracted.title}" (${extracted.text.length} chars)`);
+          send({
+            type: "status",
+            message: `Article retrieved${extracted.title ? `: "${truncate(extracted.title, 50)}"` : ""}. Analyzing claims...`,
+          });
+        }
+
         log.step("Step 1/3: decomposing article into claims");
         send({ type: "status", message: "Decomposing article into claims..." });
         const t0 = Date.now();
-        const claims = await decomposeClaims(articleText, log.scope("decompose"));
+        const claims = await decomposeClaims(finalArticleText, log.scope("decompose"));
         if (claims.length === 0) {
           log.warn(`No checkable claims found (${ms(t0)}) — likely opinion or non-factual text`);
           throw new PipelineError(
             "Decomposition returned 0 claims",
-            "No verifiable factual claims were found. The text looks like opinion or a non-factual statement. Try an article with specific, checkable facts (names, dates, numbers, events).",
+            detectedUrl
+              ? "We retrieved the page from the link, but found no verifiable factual claims. The text may be an opinion piece or non-factual statement. Try an article with specific, checkable facts (names, dates, numbers, events)."
+              : "No verifiable factual claims were found. The text looks like opinion or a non-factual statement. Try an article with specific, checkable facts (names, dates, numbers, events).",
             { retryable: false, fatal: true },
           );
         }
@@ -106,8 +141,10 @@ export async function POST(req: Request) {
         const result: CheckResult = {
           id: crypto.randomUUID(),
           createdAt: new Date().toISOString(),
-          articleExcerpt: articleText.slice(0, 200),
-          articleText,
+          articleTitle,
+          articleUrl,
+          articleExcerpt: articleTitle || finalArticleText.slice(0, 200),
+          articleText: finalArticleText,
           overallScore: score,
           overallLabel: label,
           claims: claimResults,
@@ -115,7 +152,7 @@ export async function POST(req: Request) {
 
         send({ type: "done", result });
       } catch (err) {
-        const failure = classifyError(err, "llm");
+        const failure = err instanceof PipelineError ? err : classifyError(err, "llm");
         log.error(`Pipeline failed after ${ms(startedAt)}: ${failure.message}`);
         send({ type: "error", message: failure.userMessage });
       } finally {

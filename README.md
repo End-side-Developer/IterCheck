@@ -1,11 +1,12 @@
 # IterCheck
 
-An AI-powered fact-checking tool for news articles. Paste an article and it:
+An AI-powered fact-checking tool for news articles. Paste an article or enter an article link and it:
 
-1. **Decomposes** the article into atomic, checkable claims (M1)
-2. **Iteratively searches** the live web for evidence on each claim, reformulating the query if evidence is insufficient (M2)
-3. **Verifies** each claim against the evidence with a verdict, confidence score, and reasoning (M3)
-4. **Displays** claim-by-claim results and an overall credibility score on a dashboard (M4)
+1. **Checks & extracts** links automatically, verifying availability and pulling clean article text (or reading pasted text)
+2. **Decomposes** the article into atomic, checkable claims (M1)
+3. **Iteratively searches** the live web for evidence on each claim, reformulating the query if evidence is insufficient (M2)
+4. **Verifies** each claim against the evidence with a verdict, confidence score, and reasoning (M3)
+5. **Displays** claim-by-claim results and an overall credibility score on a dashboard (M4)
 
 Check history is stored in Cloud Firestore (project `itercheck-47485`), scoped per browser by a random device id. Deploy rules/indexes with `firebase deploy --only firestore`. Add the `NEXT_PUBLIC_FIREBASE_*` vars from `.env.example` to `.env.local` and to Vercel.
 
@@ -20,7 +21,7 @@ Check history is stored in Cloud Firestore (project `itercheck-47485`), scoped p
 2. Get free API keys (no credit card required):
 
    - **Groq** (LLM inference): https://console.groq.com/keys
-   - **Tavily** (live web search): https://tavily.com
+   - **Tavily** (live web search & extraction): https://tavily.com
 
 3. Copy `.env.example` to `.env.local` and fill in your keys:
 
@@ -49,6 +50,7 @@ Check history is stored in Cloud Firestore (project `itercheck-47485`), scoped p
 
 ## How it works
 
+- `lib/pipeline/extract-url.ts` — validates links, checks availability, and extracts article text (Tavily Extract + direct fetch fallback)
 - `lib/pipeline/decompose.ts` — breaks the article into claims (Groq LLM)
 - `lib/pipeline/retrieve.ts` — per claim: generate search query → Tavily search → evaluate
   sufficiency → reformulate if needed (up to 3 iterations)
