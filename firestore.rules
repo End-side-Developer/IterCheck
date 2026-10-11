@@ -9,6 +9,7 @@ service cloud.firestore {
       allow get, list: if true;
       allow create: if request.resource.data.keys().hasOnly([
                          'deviceId', 'createdAt', 'articleExcerpt', 'articleText',
+                         'articleTitle', 'articleUrl',
                          'overallScore', 'overallLabel', 'claims'
                        ])
                     && request.resource.data.deviceId is string
@@ -16,6 +17,8 @@ service cloud.firestore {
                     && request.resource.data.deviceId.size() <= 64
                     && request.resource.data.articleText is string
                     && request.resource.data.articleText.size() <= 100000
+                    && (!('articleTitle' in request.resource.data) || (request.resource.data.articleTitle is string && request.resource.data.articleTitle.size() <= 1000))
+                    && (!('articleUrl' in request.resource.data) || (request.resource.data.articleUrl is string && request.resource.data.articleUrl.size() <= 2000))
                     && request.resource.data.claims is list
                     && request.resource.data.claims.size() <= 50;
       allow delete: if true;

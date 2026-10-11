@@ -56,7 +56,16 @@ export async function saveToHistory(result: CheckResult): Promise<void> {
   if (typeof window === "undefined") return;
   try {
     const { id, ...data } = result;
-    await setDoc(doc(getDb(), COLLECTION, id), { ...data, deviceId: getDeviceId() });
+    const docData: Record<string, unknown> = {
+      ...data,
+      deviceId: getDeviceId(),
+    };
+    for (const key of Object.keys(docData)) {
+      if (docData[key] === undefined) {
+        delete docData[key];
+      }
+    }
+    await setDoc(doc(getDb(), COLLECTION, id), docData);
   } catch (err) {
     // History is best-effort; a failed save must not break the result view.
     console.error("Failed to save history", err);
